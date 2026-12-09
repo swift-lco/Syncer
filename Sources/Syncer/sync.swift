@@ -378,7 +378,13 @@ public enum Sync {
         let context = HookContext(route: route)
         let selected = route.hooks.filter(options.hooks.includes)
 
-        // before: a failure here sends nothing
+        // preflight (when nothing ran them yet), then before: a failure
+        // here sends nothing
+        results += try await runHooks(
+            selected.filter { $0.phase == .preflight },
+            context: context,
+            options: options
+        )
         results += try await runHooks(
             selected.filter { $0.phase == .before },
             context: context,
@@ -518,7 +524,7 @@ public enum Sync {
             if case .exited(let code) = result.status,
                code != 0 {
                 switch hook.phase {
-                case .before:
+                case .preflight, .before:
                     throw SyncError.checkFailed(
                         hookLine: hook.label,
                         exitCode: code

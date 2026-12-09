@@ -205,7 +205,13 @@ public enum SyncerConfiguration {
                     name: hook.name,
                     target: hook.host.map { .remote(host: $0, cwd: hook.cwd) } ?? .local(cwd: hook.cwd),
                     body: body,
-                    phase: hook.phase == .before ? .before : .after,
+                    phase: {
+                        switch hook.phase {
+                        case .preflight?: return .preflight
+                        case .before?: return .before
+                        case .after?, nil: return .after
+                        }
+                    }(),
                     when: hook.when == .changed ? .changed : .always,
                     requiresSudo: hook.requires_sudo ?? false,
                     shell: hook.shell ?? "sh",

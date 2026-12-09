@@ -230,6 +230,52 @@ enum SyncerTestSuite: TestFlowRegistry {
             return []
         },
 
+        TestFlow("run-preflight-phase-first-and-once", tags: ["hooks", "execute"]) {
+            let dir = try scratch()
+            _ = try shell("mkdir -p \(dir)/src && touch \(dir)/src/a.txt")
+            let log = "\(dir)/log"
+            let route = Sync.Route(
+                name: "local",
+                batches: [.init(sources: ["\(dir)/src"], destinations: [.init(directory: "\(dir)/dst/")])],
+                hooks: [
+                    .local("echo after >> \(log)"),
+                    .local("echo before >> \(log)", phase: .before),
+                    .local("echo preflight >> \(log)", phase: .preflight),
+                ]
+            )
+            let asked = Asked()
+            _ = try await Sync.run(
+                route,
+                options: .init(mode: .gated, execution: .init(output: .quiet), preflight: .init(output: .quiet)),
+                shouldRun: { _ in
+                    await asked.mark(try shell("cat \(log)"))
+                    return true
+                }
+            )
+            try Expect.equal(await asked.log, "preflight\n", "only the preflight hook had run when the question came")
+            try Expect.equal(try shell("cat \(log)"), "preflight\nbefore\nafter\n", "each phase once, in order")
+
+            let failing = Sync.Route(
+                name: "local",
+                batches: route.batches,
+                hooks: [.local("exit 4", phase: .preflight)]
+            )
+            var failure: SyncError?
+            let reached = Asked()
+            do {
+                _ = try await Sync.run(failing, options: .init(mode: .gated), shouldRun: { _ in
+                    await reached.mark("asked")
+                    return true
+                })
+            } catch let error as SyncError {
+                failure = error
+            }
+            try Expect.equal(failure, .checkFailed(hookLine: "exit 4", exitCode: 4), "a failing preflight hook stops the run")
+            try Expect.equal(await reached.log, "", "before the preflight was shown")
+            _ = try shell("rm -rf \(dir)")
+            return []
+        },
+
         TestFlow("execute-hooks-only", tags: ["hooks", "execute"]) {
             let dir = try scratch()
             _ = try shell("mkdir -p \(dir)/src && touch \(dir)/src/a.txt")
@@ -247,6 +293,14 @@ enum SyncerTestSuite: TestFlowRegistry {
             return []
         },
     ]
+
+    /// What a `shouldRun` closure saw.
+    actor Asked {
+        var log = ""
+        func mark(_ text: String) {
+            log = text
+        }
+    }
 
     /// A fresh directory for one flow.
     static func scratch() throws -> String {

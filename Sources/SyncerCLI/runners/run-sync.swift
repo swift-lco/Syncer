@@ -75,8 +75,8 @@ enum SyncRunner {
             for hook in left {
                 print("    skipped: \(HookFlags.describe(hook))".ansi(.yellow))
             }
-            if left.contains(where: { $0.phase == .before }) {
-                print("    before-hooks skipped: their checks will not run".ansi(.yellow))
+            if left.contains(where: { $0.phase != .after }) {
+                print("    checks skipped (preflight/before hooks): they will not run".ansi(.yellow))
             }
             print()
         }
@@ -169,12 +169,16 @@ enum SyncRunner {
                         options: options.diffs
                     )
 
-                    guard Terminal.confirm(
-                        "Proceed with real sync?",
-                        default: .no
-                    ) else {
-                        print("Cancelled.".ansi(.yellow))
-                        return false
+                    if options.assumeYes {
+                        print("Proceeding (--yes).".ansi(.brightBlack))
+                    } else {
+                        guard Terminal.confirm(
+                            "Proceed with real sync?",
+                            default: .no
+                        ) else {
+                            print("Cancelled.".ansi(.yellow))
+                            return false
+                        }
                     }
 
                     print()

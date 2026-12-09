@@ -557,6 +557,19 @@ public extension Sync {
             )
         }
 
+        // preflight-phase hooks first, in every mode: a failing check stops
+        // the run before the plan is computed or anything is asked
+        var options = options
+        let early = route.hooks.filter {
+            $0.phase == .preflight && options.execution.hooks.includes($0)
+        }
+        _ = try await runHooks(
+            early,
+            context: HookContext(route: route),
+            options: options.execution
+        )
+        options.execution.hooks.phases.remove(.preflight)
+
         switch options.mode {
         case .preflight:
             let report = try await inspect(

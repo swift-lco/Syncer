@@ -31,7 +31,7 @@ struct HooksOptions: Sendable, ArgumentParsed {
         @Arg("route", help: "Route name or alias.", default: "")
         var route: String
 
-        @Opts("phase", take: .many, help: "Only the hooks of this phase: before, after (default both, before first).")
+        @Opts("phase", take: .many, help: "Only the hooks of this phase: preflight, before, after (default all, in that order).")
         var phases: [String]
 
         @Opts("hook", take: .many, help: "Only these hooks (by name).")

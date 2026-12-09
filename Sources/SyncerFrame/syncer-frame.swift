@@ -97,9 +97,11 @@ public enum SyncerFrame {
         public let directory: String
     }
 
-    /// A route's hook. No host: on this machine. `.phase = .before` runs
-    /// after the confirmation and before the first transfer (a failure sends
-    /// nothing); `.after` (the default) once everything is sent.
+    /// A route's hook. No host: on this machine. `.phase = .preflight` runs
+    /// first, before the preflight and the question (a failure stops the run
+    /// before the plan is shown); `.before` after the confirmation and before
+    /// the first transfer (a failure sends nothing); `.after` (the default)
+    /// once everything is sent.
     /// `.when = .changed` runs it only when the sync changed something for
     /// its host. Exactly one of `.command` (a shell line) and `.script` (a
     /// file on this machine, fed to the shell on stdin; a path or a
@@ -121,6 +123,7 @@ public enum SyncerFrame {
     }
 
     public enum Phase: String, Sendable, Hashable, Decodable {
+        case preflight
         case before
         case after
     }

@@ -168,6 +168,7 @@ enum SyncerFrameFlows {
             import Syncer;
             let routes: Routes = .{ .entries = [
                 .{ .name = "staging", .batches = [], .hooks = [
+                    .{ .name = "syntax", .phase = .preflight, .command = "check-syntax" },
                     .{ .name = "tests", .phase = .before, .command = "run-tests", .cwd = "~/code" },
                     .{ .name = "reload", .host = "server-a", .when = .changed, .script = .{ .partition = "service", .path = "reload.sh" } },
                     .{ .host = "server-a", .phase = .after, .script = "/srv/scripts/notify.sh" },
@@ -175,12 +176,12 @@ enum SyncerFrameFlows {
             ] };
             """
             let hooks = try loaded(source)[0].hooks
-            try Expect.equal(hooks.map(\.name), ["tests", "reload", nil], "names")
-            try Expect.equal(hooks.map(\.phase), [.before, .after, .after], "phases")
-            try Expect.equal(hooks.map(\.when), [.always, .changed, .always], "when")
-            try Expect.equal(hooks[0].target, .local(cwd: "~/code"), "no host: local")
-            try Expect.equal(hooks[1].body, .script(path: "/srv/home/work/service/reload.sh"), "script inside a partition")
-            try Expect.equal(hooks[2].body, .script(path: "/srv/scripts/notify.sh"), "script by path")
+            try Expect.equal(hooks.map(\.name), ["syntax", "tests", "reload", nil], "names")
+            try Expect.equal(hooks.map(\.phase), [.preflight, .before, .after, .after], "phases")
+            try Expect.equal(hooks.map(\.when), [.always, .always, .changed, .always], "when")
+            try Expect.equal(hooks[1].target, .local(cwd: "~/code"), "no host: local")
+            try Expect.equal(hooks[2].body, .script(path: "/srv/home/work/service/reload.sh"), "script inside a partition")
+            try Expect.equal(hooks[3].body, .script(path: "/srv/scripts/notify.sh"), "script by path")
             return []
         },
 

@@ -9,10 +9,13 @@ extension Sync {
             case remote(host: String, cwd: String? = nil)
         }
 
-        /// `before` runs after the confirmation and before the first
-        /// transfer: a failure sends nothing. `after` runs once everything is
-        /// sent: a failure is reported, the files stay.
+        /// `preflight` runs first, before the preflight is computed and
+        /// before anything is asked: a failure stops the run before the plan
+        /// is shown. `before` runs after the confirmation and before the
+        /// first transfer: a failure sends nothing. `after` runs once
+        /// everything is sent: a failure is reported, the files stay.
         public enum Phase: String, Sendable, Hashable, CaseIterable {
+            case preflight
             case before
             case after
         }

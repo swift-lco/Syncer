@@ -21,6 +21,8 @@ struct SyncOptions: Sendable, ArgumentParsed {
     /// Which of the route's hooks run (`--skip-hooks`, `--skip-phase`,
     /// `--skip-hook`, `--only-hook`, `--force-hooks`).
     let hooks: Sync.HookSelection
+    /// `--yes`: the preflight is shown, the confirmation answered.
+    let assumeYes: Bool
     /// Every preflight path, no folded folders.
     let fullTree: Bool
     let diffs: DiffOptions?
@@ -61,6 +63,7 @@ struct SyncOptions: Sendable, ArgumentParsed {
         )
         verbose = arguments.verbose
         revealCommands = arguments.revealCommands
+        assumeYes = arguments.yes
         hooks = try HookFlags.selection(
             skipAll: arguments.skipHooks,
             skipPhases: arguments.skipPhases,
@@ -102,10 +105,10 @@ struct SyncOptions: Sendable, ArgumentParsed {
         @Flag("reveal-commands", help: "Reveal the sent commands in rsync.")
         var revealCommands: Bool
 
-        @Flag("skip-hooks", help: "Skip every hook of the route, before and after.")
+        @Flag("skip-hooks", help: "Skip every hook of the route, in every phase.")
         var skipHooks: Bool
 
-        @Opts("skip-phase", take: .many, help: "Skip the hooks of a phase: before, after.")
+        @Opts("skip-phase", take: .many, help: "Skip the hooks of a phase: preflight, before, after.")
         var skipPhases: [String]
 
         @Opts("skip-hook", take: .many, help: "Skip hooks by name.")
@@ -116,6 +119,9 @@ struct SyncOptions: Sendable, ArgumentParsed {
 
         @Flag("force-hooks", help: "Run `when: changed` hooks even when the sync changed nothing for their host.")
         var forceHooks: Bool
+
+        @Flag("yes", short: "y", help: "Answer the confirmation: show the preflight, then sync without asking.")
+        var yes: Bool
 
         @Flag("skip-preflight", help: "Skip preflight confirmation before real rsync.")
         var skipPreflight: Bool
@@ -171,7 +177,7 @@ enum SyncerCLIError: Error, LocalizedError, Sendable, Equatable {
         case .planNeedsRoute:
             return "Name a route, or pass --all."
         case .unknownPhase(let phase):
-            return "Unknown hook phase '\(phase)'. Use before or after."
+            return "Unknown hook phase '\(phase)'. Use preflight, before or after."
         case .unknownHook(let route, let name):
             return "Route '\(route)' has no hook named '\(name)'. See `syncer plan \(route)`."
         }

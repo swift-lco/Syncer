@@ -22,7 +22,8 @@ enum HooksRunner {
 
         print()
         print("Hooks of \(route.name), without syncing:".ansi(.brightBlack))
-        for hook in selected.sorted(by: { $0.phase == .before && $1.phase == .after }) {
+        let order = Sync.Hook.Phase.allCases
+        for hook in order.flatMap({ phase in selected.filter { $0.phase == phase } }) {
             print("    \(HookFlags.describe(hook))")
         }
         print()
