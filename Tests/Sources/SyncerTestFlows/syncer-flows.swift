@@ -102,6 +102,7 @@ enum SyncerTestSuite: TestFlowRegistry {
                 "the command line is potentially sensitive"
             )
             try Expect.equal(SyncError.hookFailed(hookLine: "true", exitCode: 1).errorCode, "hook_failed", "hook code")
+            try Expect.equal(SyncError.checkFailed(hookLine: "true", exitCode: 1).errorCode, "check_failed", "check code")
             return []
         },
 
@@ -130,7 +131,145 @@ enum SyncerTestSuite: TestFlowRegistry {
             try Expect.equal(arguments, ["/usr/bin/env", "sh", "-c", "cd /tmp && pwd"], "argv straight to the shell")
             return []
         },
+
+        TestFlow("hook-context-and-script", tags: ["hooks"]) {
+            let context = Sync.HookContext(route: "deploy", source: "/srv/my work")
+            let local = Sync.Hook.local("echo hi", cwd: "/tmp", phase: .before, shell: "sh", shellOptions: ["-c"])
+            try Expect.equal(
+                Sync.hookCommand(local, context: context).arguments.last,
+                "cd /tmp && export SYNCER_ROUTE=deploy SYNCER_PHASE=before SYNCER_SOURCE='/srv/my work' && echo hi",
+                "context exported after the cd, quoted"
+            )
+
+            let remote = Sync.Hook(target: .remote(host: "server-a"), body: .script(path: "/x.sh"), shell: "zsh", shellOptions: ["-lc"])
+            let arguments = Sync.hookCommand(remote, context: context).arguments
+            try Expect.equal(Array(arguments.prefix(5)), ["ssh", "server-a", "/usr/bin/env", "zsh", "-lc"], "ssh, then the hook's shell")
+            try Expect.true(arguments.last?.contains("SYNCER_HOST=server-a") ?? false, "a remote hook knows its host")
+            try Expect.true(arguments.last?.hasSuffix("&& zsh -s'") ?? false, "a script is read from stdin by the hook's shell")
+            try Expect.equal(remote.label, "script /x.sh", "label")
+            return []
+        },
+
+        TestFlow("hook-selection", tags: ["hooks"]) {
+            let tests = Sync.Hook(name: "tests", target: .local(), body: .line("t"), phase: .before)
+            let reload = Sync.Hook(name: "reload", target: .remote(host: "a"), body: .line("r"))
+            let anonymous = Sync.Hook(target: .local(), body: .line("n"))
+            let hooks = [tests, reload, anonymous]
+
+            func names(_ selection: Sync.HookSelection) -> [String] {
+                hooks.filter(selection.includes).map { $0.name ?? "-" }
+            }
+            try Expect.equal(names(.all), ["tests", "reload", "-"], "all")
+            try Expect.equal(names(.none), [], "none")
+            try Expect.equal(names(.init(phases: [.before])), ["tests"], "one phase")
+            try Expect.equal(names(.init(phases: [.after])), ["reload", "-"], "the other phase")
+            try Expect.equal(names(.init(skip: ["reload"])), ["tests", "-"], "skip by name")
+            try Expect.equal(names(.init(only: ["reload"])), ["reload"], "only by name; unnamed hooks out")
+            try Expect.equal(names(.init(phases: [.before], only: ["reload"])), [], "phase and name both apply")
+            return []
+        },
+
+        TestFlow("hook-changed", tags: ["hooks"]) {
+            let remote = Sync.Hook(target: .remote(host: "moxy"), body: .line("reload"), when: .changed)
+            let local = Sync.Hook(target: .local(), body: .line("notify"), when: .changed)
+            let always = Sync.Hook(target: .remote(host: "box"), body: .line("reload"))
+
+            let onlyMoxy = Sync.Changes(hosts: ["moxy"], any: true)
+            let nothing = Sync.Changes()
+            try Expect.true(remote.isDue(given: onlyMoxy), "its host changed")
+            try Expect.false(Sync.Hook(target: .remote(host: "box"), body: .line("r"), when: .changed).isDue(given: onlyMoxy), "another host changed")
+            try Expect.true(local.isDue(given: onlyMoxy), "a local hook: anything changed")
+            try Expect.false(local.isDue(given: nothing), "nothing changed")
+            try Expect.true(always.isDue(given: nothing), "always runs")
+            try Expect.true(remote.isDue(given: nil), "unknown changes (no preflight): runs")
+            return []
+        },
+
+        TestFlow("execute-hook-phases", tags: ["hooks", "execute"]) {
+            let dir = try scratch()
+            let route = Sync.Route(
+                name: "local",
+                batches: [.init(sources: ["\(dir)/src"], destinations: [.init(directory: "\(dir)/dst/")])],
+                hooks: [
+                    .local("mkdir -p \(dir)/src && echo one > \(dir)/src/a.txt && echo checked", phase: .before),
+                    .local("cat \(dir)/dst/src/a.txt && echo $SYNCER_PHASE $SYNCER_ROUTE"),
+                    Sync.Hook(target: .local(cwd: dir), body: .script(path: "\(dir)/script.sh")),
+                ]
+            )
+            _ = try shell("printf 'echo from-script-$SYNCER_PHASE\\n' > \(dir)/script.sh")
+
+            let results = try await Sync.execute(route, options: .init(output: .quiet))
+            let outputs = results.map { $0.stdoutText() }
+            try Expect.equal(outputs.first, "checked\n", "the before-hook ran first (it made the source)")
+            try Expect.equal(outputs.dropLast().last, "one\nafter local\n", "the after-hook saw the sent file and its context")
+            try Expect.equal(outputs.last, "from-script-after\n", "the script ran from stdin")
+            _ = try shell("rm -rf \(dir)")
+            return []
+        },
+
+        TestFlow("execute-before-failure-sends-nothing", tags: ["hooks", "execute"]) {
+            let dir = try scratch()
+            _ = try shell("mkdir -p \(dir)/src && touch \(dir)/src/a.txt")
+            let route = Sync.Route(
+                name: "local",
+                batches: [.init(sources: ["\(dir)/src"], destinations: [.init(directory: "\(dir)/dst/")])],
+                hooks: [
+                    .local("exit 3", phase: .before),
+                    .local("touch \(dir)/after-ran"),
+                ]
+            )
+            var failure: SyncError?
+            do {
+                _ = try await Sync.execute(route, options: .init(output: .quiet))
+            } catch let error as SyncError {
+                failure = error
+            }
+            try Expect.equal(failure, .checkFailed(hookLine: "exit 3", exitCode: 3), "a before-hook failure")
+            try Expect.equal(try shell("ls \(dir)"), "src\n", "nothing sent, no after-hook")
+            _ = try shell("rm -rf \(dir)")
+            return []
+        },
+
+        TestFlow("execute-hooks-only", tags: ["hooks", "execute"]) {
+            let dir = try scratch()
+            _ = try shell("mkdir -p \(dir)/src && touch \(dir)/src/a.txt")
+            let route = Sync.Route(
+                name: "local",
+                batches: [.init(sources: ["\(dir)/src"], destinations: [.init(directory: "\(dir)/dst/")])],
+                hooks: [
+                    Sync.Hook(name: "check", target: .local(), body: .line("touch \(dir)/check"), phase: .before),
+                    Sync.Hook(name: "reload", target: .local(), body: .line("touch \(dir)/reload")),
+                ]
+            )
+            _ = try await Sync.execute(route, options: .init(output: .quiet, hooks: .init(only: ["reload"]), transfers: false))
+            try Expect.equal(try shell("ls \(dir)"), "reload\nsrc\n", "only the named hook ran; nothing sent")
+            _ = try shell("rm -rf \(dir)")
+            return []
+        },
     ]
+
+    /// A fresh directory for one flow.
+    static func scratch() throws -> String {
+        let dir = NSTemporaryDirectory() + "syncer-flow-" + UUID().uuidString
+        _ = try shell("mkdir -p '\(dir)'")
+        return dir
+    }
+
+    /// `sh -c line`, its stdout.
+    @discardableResult
+    static func shell(
+        _ line: String
+    ) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", line]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
 
     /// What a remote login shell does with the string ssh sends it.
     static func remoteReplay(

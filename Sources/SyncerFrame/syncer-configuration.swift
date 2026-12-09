@@ -177,14 +177,40 @@ public enum SyncerConfiguration {
                     excludes: Self.merged(common, batch.excludes ?? [])
                 ))
             }
-            let hooks: [Sync.Hook] = (route.hooks ?? []).map { hook in
-                .init(
+            var hooks: [Sync.Hook] = []
+            var names: Set<String> = []
+            for (index, hook) in (route.hooks ?? []).enumerated() {
+                let which = hook.name.map { "'\($0)'" } ?? "#\(index + 1)"
+                let body: Sync.Hook.Body
+                switch (hook.command, hook.script) {
+                case (let command?, nil):
+                    body = .line(command)
+                case (nil, .path(let path)?):
+                    body = .script(path: NSString(string: path).expandingTildeInPath)
+                case (nil, .partition(let key, let path)?):
+                    body = .script(path: try partitionPath(key, path))
+                default:
+                    throw SyncerConfigurationError.invalid(
+                        file: visiting.last ?? "",
+                        message: "route '\(route.name)', hook \(which): give exactly one of .command and .script"
+                    )
+                }
+                if let name = hook.name, !names.insert(name).inserted {
+                    throw SyncerConfigurationError.invalid(
+                        file: visiting.last ?? "",
+                        message: "route '\(route.name)': two hooks are named '\(name)'"
+                    )
+                }
+                hooks.append(.init(
+                    name: hook.name,
                     target: hook.host.map { .remote(host: $0, cwd: hook.cwd) } ?? .local(cwd: hook.cwd),
-                    line: hook.command,
+                    body: body,
+                    phase: hook.phase == .before ? .before : .after,
+                    when: hook.when == .changed ? .changed : .always,
                     requiresSudo: hook.requires_sudo ?? false,
                     shell: hook.shell ?? "sh",
                     shellOptions: hook.shell_options ?? ["-lc"]
-                )
+                ))
             }
             return Sync.Route(
                 name: route.name,

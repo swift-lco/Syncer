@@ -18,7 +18,9 @@ struct SyncOptions: Sendable, ArgumentParsed {
     let plan: Sync.PlanOptions
     let verbose: Bool
     let revealCommands: Bool
-    let skipHooks: Bool
+    /// Which of the route's hooks run (`--skip-hooks`, `--skip-phase`,
+    /// `--skip-hook`, `--only-hook`, `--force-hooks`).
+    let hooks: Sync.HookSelection
     /// Every preflight path, no folded folders.
     let fullTree: Bool
     let diffs: DiffOptions?
@@ -59,7 +61,14 @@ struct SyncOptions: Sendable, ArgumentParsed {
         )
         verbose = arguments.verbose
         revealCommands = arguments.revealCommands
-        skipHooks = arguments.skipPostSync
+        hooks = try HookFlags.selection(
+            skipAll: arguments.skipHooks,
+            skipPhases: arguments.skipPhases,
+            phases: [],
+            skip: arguments.skipHook,
+            only: arguments.onlyHook,
+            force: arguments.forceHooks
+        )
         fullTree = arguments.full
         diffs = arguments.diff
             ? DiffOptions(
@@ -93,8 +102,20 @@ struct SyncOptions: Sendable, ArgumentParsed {
         @Flag("reveal-commands", help: "Reveal the sent commands in rsync.")
         var revealCommands: Bool
 
-        @Flag("skip-post-sync", help: "Skip route post-sync hooks.")
-        var skipPostSync: Bool
+        @Flag("skip-hooks", help: "Skip every hook of the route, before and after.")
+        var skipHooks: Bool
+
+        @Opts("skip-phase", take: .many, help: "Skip the hooks of a phase: before, after.")
+        var skipPhases: [String]
+
+        @Opts("skip-hook", take: .many, help: "Skip hooks by name.")
+        var skipHook: [String]
+
+        @Opts("only-hook", take: .many, help: "Run only these hooks (by name).")
+        var onlyHook: [String]
+
+        @Flag("force-hooks", help: "Run `when: changed` hooks even when the sync changed nothing for their host.")
+        var forceHooks: Bool
 
         @Flag("skip-preflight", help: "Skip preflight confirmation before real rsync.")
         var skipPreflight: Bool
@@ -136,6 +157,8 @@ enum SyncerCLIError: Error, LocalizedError, Sendable, Equatable {
     case unknownRoute(String)
     case diffNeedsPreflight
     case planNeedsRoute
+    case unknownPhase(String)
+    case unknownHook(route: String, name: String)
 
     var errorDescription: String? {
         switch self {
@@ -147,6 +170,71 @@ enum SyncerCLIError: Error, LocalizedError, Sendable, Equatable {
             return "--diff requires preflight. Remove --skip-preflight or use --dry-run."
         case .planNeedsRoute:
             return "Name a route, or pass --all."
+        case .unknownPhase(let phase):
+            return "Unknown hook phase '\(phase)'. Use before or after."
+        case .unknownHook(let route, let name):
+            return "Route '\(route)' has no hook named '\(name)'. See `syncer plan \(route)`."
         }
+    }
+}
+
+/// The hook flags shared by `syncer <route>` and `syncer hooks <route>`.
+enum HookFlags {
+    static func phase(
+        _ text: String
+    ) throws -> Sync.Hook.Phase {
+        guard let phase = Sync.Hook.Phase(rawValue: text.lowercased()) else {
+            throw SyncerCLIError.unknownPhase(text)
+        }
+        return phase
+    }
+
+    /// `phases` limits to those phases (empty: both); `skipPhases` removes.
+    static func selection(
+        skipAll: Bool,
+        skipPhases: [String],
+        phases: [String],
+        skip: [String],
+        only: [String],
+        force: Bool
+    ) throws -> Sync.HookSelection {
+        if skipAll {
+            return .none
+        }
+        var included = phases.isEmpty
+            ? Set(Sync.Hook.Phase.allCases)
+            : Set(try phases.map(phase))
+        included.subtract(try skipPhases.map(phase))
+        return .init(
+            phases: included,
+            only: only.isEmpty ? nil : Set(only),
+            skip: Set(skip),
+            force: force
+        )
+    }
+
+    /// Names given on the command line must exist on the route.
+    static func check(
+        _ selection: Sync.HookSelection,
+        against route: Sync.Route
+    ) throws {
+        let names = Set(route.hooks.compactMap(\.name))
+        for name in (selection.only ?? []).union(selection.skip).sorted() where !names.contains(name) {
+            throw SyncerCLIError.unknownHook(route: route.name, name: name)
+        }
+    }
+
+    /// One line per hook, for `plan` and before a sync.
+    static func describe(
+        _ hook: Sync.Hook
+    ) -> String {
+        var parts = [hook.phase.rawValue, hook.place]
+        if hook.when == .changed {
+            parts.append("when changed")
+        }
+        if hook.requiresSudo {
+            parts.append("sudo")
+        }
+        return "\(hook.label)  [\(parts.joined(separator: ", "))]"
     }
 }

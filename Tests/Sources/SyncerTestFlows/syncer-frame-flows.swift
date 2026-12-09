@@ -95,7 +95,9 @@ enum SyncerFrameFlows {
             let hook = deploy.hooks[0]
             try Expect.equal(hook.target, .remote(host: "server-a", cwd: "/srv/deploy"), "remote hook")
             try Expect.equal(hook.shell, "zsh", "hook shell")
-            try Expect.equal(hook.line, "restart-service", "hook command")
+            try Expect.equal(hook.body, .line("restart-service"), "hook command")
+            try Expect.equal(hook.phase, .after, "after by default")
+            try Expect.equal(hook.when, .always, "always by default")
 
             try Expect.equal(routes[1].batches[0].sources, ["/srv/home/work/conf/app.conf"], "path inside a partition key")
             try Expect.equal(routes[1].batches[0].destinations[0].host, nil, "local destination")
@@ -158,6 +160,46 @@ enum SyncerFrameFlows {
             let error = try configurationError("duplicate") { _ = try loaded(twice) }
             try Expect.equal(error.errorCode, "duplicate_route", "alias equal to a name is a duplicate")
             try Expect.equal(error.errorDisposition, .requires_configuration, "disposition")
+            return []
+        },
+
+        TestFlow("frame-hook-phases", tags: ["frame", "hooks"]) {
+            let source = """
+            import Syncer;
+            let routes: Routes = .{ .entries = [
+                .{ .name = "staging", .batches = [], .hooks = [
+                    .{ .name = "tests", .phase = .before, .command = "run-tests", .cwd = "~/code" },
+                    .{ .name = "reload", .host = "server-a", .when = .changed, .script = .{ .partition = "service", .path = "reload.sh" } },
+                    .{ .host = "server-a", .phase = .after, .script = "/srv/scripts/notify.sh" },
+                ] },
+            ] };
+            """
+            let hooks = try loaded(source)[0].hooks
+            try Expect.equal(hooks.map(\.name), ["tests", "reload", nil], "names")
+            try Expect.equal(hooks.map(\.phase), [.before, .after, .after], "phases")
+            try Expect.equal(hooks.map(\.when), [.always, .changed, .always], "when")
+            try Expect.equal(hooks[0].target, .local(cwd: "~/code"), "no host: local")
+            try Expect.equal(hooks[1].body, .script(path: "/srv/home/work/service/reload.sh"), "script inside a partition")
+            try Expect.equal(hooks[2].body, .script(path: "/srv/scripts/notify.sh"), "script by path")
+            return []
+        },
+
+        TestFlow("frame-hook-errors", tags: ["frame", "hooks", "errors"]) {
+            func routes(_ hooks: String) -> String {
+                "import Syncer;\nlet routes: Routes = .{ .entries = [ .{ .name = \"r\", .batches = [], .hooks = [ \(hooks) ] } ] };"
+            }
+            let both = try configurationError("both") {
+                _ = try loaded(routes(#".{ .command = "a", .script = "/b.sh" }"#))
+            }
+            try Expect.true(both.errorPresentation.reason?.contains("exactly one of .command and .script") ?? false, "both")
+            let neither = try configurationError("neither") {
+                _ = try loaded(routes(#".{ .cwd = "/tmp" }"#))
+            }
+            try Expect.equal(neither.errorCode, "invalid", "neither")
+            let twice = try configurationError("names") {
+                _ = try loaded(routes(#".{ .name = "x", .command = "a" }, .{ .name = "x", .command = "b" }"#))
+            }
+            try Expect.true(twice.errorPresentation.reason?.contains("two hooks are named 'x'") ?? false, "duplicate names")
             return []
         },
 

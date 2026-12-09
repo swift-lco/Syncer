@@ -37,6 +37,8 @@ public enum SyncerFrame {
         .decodable(Source.self, named: "Source"),
         .decodable(Destination.self, named: "Destination"),
         .decodable(Hook.self, named: "Hook"),
+        .decodable(Phase.self, named: "Phase"),
+        .decodable(When.self, named: "When"),
     ])
 
     public static let environment = Frame.Environment([module])
@@ -95,13 +97,36 @@ public enum SyncerFrame {
         public let directory: String
     }
 
-    /// Runs after the route's batches. No host: on this machine.
+    /// A route's hook. No host: on this machine. `.phase = .before` runs
+    /// after the confirmation and before the first transfer (a failure sends
+    /// nothing); `.after` (the default) once everything is sent.
+    /// `.when = .changed` runs it only when the sync changed something for
+    /// its host. Exactly one of `.command` (a shell line) and `.script` (a
+    /// file on this machine, fed to the shell on stdin; a path or a
+    /// partition and a path). `.name` picks it on the command line.
+    ///
+    ///     .{ .name = "sites-tests", .phase = .before,
+    ///        .command = "sbm test", .cwd = "~/code/site/lib/Sites" }
     public struct Hook: Sendable, Hashable, Decodable {
+        public let name: String?
         public let host: String?
-        public let command: String
+        public let phase: Phase?
+        public let when: When?
+        public let command: String?
+        public let script: Source?
         public let cwd: String?
         public let requires_sudo: Bool?
         public let shell: String?
         public let shell_options: [String]?
+    }
+
+    public enum Phase: String, Sendable, Hashable, Decodable {
+        case before
+        case after
+    }
+
+    public enum When: String, Sendable, Hashable, Decodable {
+        case always
+        case changed
     }
 }

@@ -582,9 +582,13 @@ public extension Sync {
                 )
             }
 
+            // what the preflight saw decides the `when: changed` hooks
+            var live = options
+            live.execution.changes = Changes(report: report)
+
             let results = try await execute_live(
                 route,
-                options: options
+                options: live
             )
 
             return .init(

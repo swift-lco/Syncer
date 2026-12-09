@@ -2,7 +2,7 @@ import Arguments
 import Errors
 import Foundation
 
-/// `syncer [<route>]` runs `sync`; `syncer plan`, `syncer hosts`.
+/// `syncer [<route>]` runs `sync`; `syncer plan`, `syncer hooks`, `syncer hosts`.
 @main
 enum SyncerCommand: ArgumentCommand {
     typealias DefaultChild = SyncCommand
@@ -13,6 +13,7 @@ enum SyncerCommand: ArgumentCommand {
     static let children: [ArgumentCommandType] = [
         SyncCommand.self,
         PlanCommand.self,
+        HooksCommand.self,
         HostsCommand.self,
     ]
 

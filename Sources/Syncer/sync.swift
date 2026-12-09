@@ -315,6 +315,8 @@ public enum Sync {
 
         case hookStarted(Hook, index: Int, total: Int)
         case hookFinished(Hook, result: Shell.Result)
+        /// Not run: `when: changed` and nothing changed for its host.
+        case hookSkipped(Hook)
     }
 
     public struct ExecutionOptions: Sendable {
@@ -324,6 +326,13 @@ public enum Sync {
         public var shell: Shell
         public var cwd: URL?
         public var output: OutputPolicy
+        /// Which of the route's hooks run.
+        public var hooks: HookSelection
+        /// What the sync changes (from the preflight), for `when: changed`
+        /// hooks; nil runs them.
+        public var changes: Changes?
+        /// False runs only the hooks (`syncer hooks`).
+        public var transfers: Bool
         public var onEvent: (@Sendable (Event) async -> Void)?
 
         public init(
@@ -333,6 +342,9 @@ public enum Sync {
             shell: Shell = .init(.path("/usr/bin/env")),
             cwd: URL? = nil,
             output: OutputPolicy = .verbose,
+            hooks: HookSelection = .all,
+            changes: Changes? = nil,
+            transfers: Bool = true,
             onEvent: (@Sendable (Event) async -> Void)? = nil
         ) {
             self.plan = plan
@@ -341,6 +353,9 @@ public enum Sync {
             self.shell = shell
             self.cwd = cwd
             self.output = output
+            self.hooks = hooks
+            self.changes = changes
+            self.transfers = transfers
             self.onEvent = onEvent
         }
     }
@@ -358,9 +373,19 @@ public enum Sync {
         )
 
         var results: [Shell.Result] = []
-        let total = syncPlan.commands.count
+        let commands = options.transfers ? syncPlan.commands : []
+        let total = commands.count
+        let context = HookContext(route: route)
+        let selected = route.hooks.filter(options.hooks.includes)
 
-        for (index, command) in syncPlan.commands.enumerated() {
+        // before: a failure here sends nothing
+        results += try await runHooks(
+            selected.filter { $0.phase == .before },
+            context: context,
+            options: options
+        )
+
+        for (index, command) in commands.enumerated() {
             await options.onEvent?(
                 .commandStarted(
                     command: command,
@@ -391,6 +416,9 @@ public enum Sync {
             shellOptions.cwd = options.cwd
             shellOptions.teeToStdout = tee
             shellOptions.teeToStderr = tee
+            // every exit comes back: syncer reports failures itself
+            // (commandFailed, checkFailed, hookFailed), not Shell
+            shellOptions.expectedExitCodes = Set(0...255)
 
             let result = try await options.shell.run(
                 "/usr/bin/env",
@@ -420,50 +448,84 @@ public enum Sync {
             }
         }
 
-        if !route.hooks.isEmpty {
-            let totalHooks = route.hooks.count
+        results += try await runHooks(
+            selected.filter { $0.phase == .after },
+            context: context,
+            options: options
+        )
 
-            for (index, hook) in route.hooks.enumerated() {
-                await options.onEvent?(
-                    .hookStarted(
-                        hook,
-                        index: index,
-                        total: totalHooks
+        return results
+    }
+
+    /// One phase's hooks, in order. A `when: changed` hook with nothing
+    /// changed for its host is skipped (unless forced). A failing hook stops
+    /// the rest: before the sync it sends nothing (`checkFailed`), after it
+    /// the files stay (`hookFailed`).
+    static func runHooks(
+        _ hooks: [Hook],
+        context: HookContext,
+        options: ExecutionOptions
+    ) async throws -> [Shell.Result] {
+        var results: [Shell.Result] = []
+        let due = hooks.filter { options.hooks.force || $0.isDue(given: options.changes) }
+
+        for hook in hooks where !due.contains(hook) {
+            await options.onEvent?(.hookSkipped(hook))
+        }
+
+        for (index, hook) in due.enumerated() {
+            await options.onEvent?(
+                .hookStarted(
+                    hook,
+                    index: index,
+                    total: due.count
+                )
+            )
+
+            let command = hookCommand(
+                hook,
+                context: context
+            )
+
+            let tee = options.output == .verbose
+
+            var shellOptions = Shell.Options()
+            shellOptions.cwd = options.cwd
+            shellOptions.teeToStdout = tee
+            shellOptions.teeToStderr = tee
+            // every exit comes back: syncer reports failures itself
+            // (commandFailed, checkFailed, hookFailed), not Shell
+            shellOptions.expectedExitCodes = Set(0...255)
+            shellOptions.stdin = try hookInput(hook)
+
+            let result = try await options.shell.run(
+                "/usr/bin/env",
+                command.arguments,
+                options: shellOptions
+            )
+
+            results.append(
+                result
+            )
+
+            await options.onEvent?(
+                .hookFinished(
+                    hook,
+                    result: result
+                )
+            )
+
+            if case .exited(let code) = result.status,
+               code != 0 {
+                switch hook.phase {
+                case .before:
+                    throw SyncError.checkFailed(
+                        hookLine: hook.label,
+                        exitCode: code
                     )
-                )
-
-                let command = hookCommand(
-                    hook
-                )
-
-                let tee = options.output == .verbose
-
-                var shellOptions = Shell.Options()
-                shellOptions.cwd = options.cwd
-                shellOptions.teeToStdout = tee
-                shellOptions.teeToStderr = tee
-
-                let result = try await options.shell.run(
-                    "/usr/bin/env",
-                    command.arguments,
-                    options: shellOptions
-                )
-
-                results.append(
-                    result
-                )
-
-                await options.onEvent?(
-                    .hookFinished(
-                        hook,
-                        result: result
-                    )
-                )
-
-                if case .exited(let code) = result.status,
-                   code != 0 {
+                case .after:
                     throw SyncError.hookFailed(
-                        hookLine: hook.line,
+                        hookLine: hook.label,
                         exitCode: code
                     )
                 }

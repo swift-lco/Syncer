@@ -1,6 +1,6 @@
 import Syncer
 
-/// Prints what routes would run (rsync commands, then hooks) without running anything.
+/// Prints what routes would run (before-hooks, rsync commands, after-hooks) without running anything.
 enum PlanRunner {
     static func run(
         _ options: PlanOptions
@@ -18,11 +18,14 @@ enum PlanRunner {
 
         for route in routes {
             print("== \(route.name) aliases=\(route.aliases) delete=\(route.deletesExtraneous)")
+            for hook in route.hooks where hook.phase == .before {
+                print("   hook \(HookFlags.describe(hook)) shell=\(hook.shell) \(hook.shellOptions)")
+            }
             for command in Sync.plan(route).commands {
                 print("   \(command.prettyLine)")
             }
-            for hook in route.hooks {
-                print("   hook \(hook.target) sudo=\(hook.requiresSudo) shell=\(hook.shell) \(hook.shellOptions) :: \(hook.line)")
+            for hook in route.hooks where hook.phase == .after {
+                print("   hook \(HookFlags.describe(hook)) shell=\(hook.shell) \(hook.shellOptions)")
             }
         }
     }

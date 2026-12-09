@@ -62,14 +62,24 @@ enum SyncRunner {
 
         let policy: Sync.OutputPolicy = verbose ? .verbose : .quietUntilFailure
 
-        let resolvedRoute: Sync.Route = options.skipHooks
-            ? .init(
-                name: selected.name,
-                deletesExtraneous: selected.deletesExtraneous,
-                batches: selected.batches,
-                hooks: []
-            )
-            : selected
+        try HookFlags.check(options.hooks, against: selected)
+        let resolvedRoute = selected
+
+        let included = selected.hooks.filter(options.hooks.includes)
+        let left = selected.hooks.filter { !options.hooks.includes($0) }
+        if !selected.hooks.isEmpty {
+            print("Hooks:".ansi(.brightBlack))
+            for hook in included {
+                print("    \(HookFlags.describe(hook))")
+            }
+            for hook in left {
+                print("    skipped: \(HookFlags.describe(hook))".ansi(.yellow))
+            }
+            if left.contains(where: { $0.phase == .before }) {
+                print("    before-hooks skipped: their checks will not run".ansi(.yellow))
+            }
+            print()
+        }
 
         switch options.mode {
         case .preflight:
@@ -78,7 +88,7 @@ enum SyncRunner {
             print()
         case .gated:
             print("Preflight:".ansi(.brightBlack))
-            print("    dry-run rsync, content checksum check, timestamp-only drift ignored, no hooks")
+            print("    dry-run rsync, content checksum check, timestamp-only drift ignored; hooks run after the confirmation")
             print()
         default:
             break
@@ -95,6 +105,7 @@ enum SyncRunner {
                         shell: .init(.path("/usr/bin/env")),
                         cwd: nil,
                         output: policy,
+                        hooks: options.hooks,
                         onEvent: { event in
                             switch event {
 
@@ -108,22 +119,40 @@ enum SyncRunner {
                                 guard !verbose else { return }
                                 let label = SyncUI.label(for: command)
                                 let meta = SyncUI.summaryLine(for: result)
-                                await spinner.stop(
-                                    replaceWith: "✔︎ \(label) \(meta)".ansi(.green)
-                                )
+                                if case .exited(let code) = result.status, code != 0 {
+                                    await spinner.stop(
+                                        replaceWith: "✖ \(label) (exit \(code))".ansi(.red)
+                                    )
+                                } else {
+                                    await spinner.stop(
+                                        replaceWith: "✔︎ \(label) \(meta)".ansi(.green)
+                                    )
+                                }
 
                             case let .hookStarted(hook, index, total):
-                                guard !verbose else { return }
+                                guard !verbose else {
+                                    print("Hooks (\(hook.phase.rawValue)): \(index + 1)/\(total): \(hook.label)".ansi(.brightBlack))
+                                    return
+                                }
                                 await spinner.start(
-                                    line: "Hooks (post-sync): \(index + 1)/\(total): \(hook.line)")
+                                    line: "Hooks (\(hook.phase.rawValue)): \(index + 1)/\(total): \(hook.label)")
 
                             case let .hookFinished(hook, result):
                                 await lastResult.set(result)
                                 guard !verbose else { return }
                                 let meta = SyncUI.summaryLine(for: result)
-                                await spinner.stop(
-                                    replaceWith: "✔︎ Hooks (executed): \(hook.line) \(meta)".ansi(.green)
-                                )
+                                if case .exited(let code) = result.status, code != 0 {
+                                    await spinner.stop(
+                                        replaceWith: "✖ Hooks (\(hook.phase.rawValue)): \(hook.label) (exit \(code))".ansi(.red)
+                                    )
+                                } else {
+                                    await spinner.stop(
+                                        replaceWith: "✔︎ Hooks (\(hook.phase.rawValue)): \(hook.label) \(meta)".ansi(.green)
+                                    )
+                                }
+
+                            case let .hookSkipped(hook):
+                                print("– Hooks (\(hook.phase.rawValue)): \(hook.label): nothing changed for \(hook.place), skipped (--force-hooks runs it)".ansi(.brightBlack))
                             }
                         }
                     ),
