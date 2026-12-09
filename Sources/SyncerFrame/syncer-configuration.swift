@@ -179,6 +179,7 @@ public enum SyncerConfiguration {
             }
             var hooks: [Sync.Hook] = []
             var names: Set<String> = []
+            let defaults = route.hook_defaults
             for (index, hook) in (route.hooks ?? []).enumerated() {
                 let which = hook.name.map { "'\($0)'" } ?? "#\(index + 1)"
                 let body: Sync.Hook.Body
@@ -201,21 +202,22 @@ public enum SyncerConfiguration {
                         message: "route '\(route.name)': two hooks are named '\(name)'"
                     )
                 }
+                let cwd = hook.cwd ?? defaults?.cwd
                 hooks.append(.init(
                     name: hook.name,
-                    target: hook.host.map { .remote(host: $0, cwd: hook.cwd) } ?? .local(cwd: hook.cwd),
+                    target: hook.host.map { .remote(host: $0, cwd: cwd) } ?? .local(cwd: cwd),
                     body: body,
                     phase: {
-                        switch hook.phase {
+                        switch hook.phase ?? defaults?.phase {
                         case .preflight?: return .preflight
                         case .before?: return .before
                         case .after?, nil: return .after
                         }
                     }(),
-                    when: hook.when == .changed ? .changed : .always,
-                    requiresSudo: hook.requires_sudo ?? false,
-                    shell: hook.shell ?? "sh",
-                    shellOptions: hook.shell_options ?? ["-lc"]
+                    when: (hook.when ?? defaults?.when) == .changed ? .changed : .always,
+                    requiresSudo: hook.requires_sudo ?? defaults?.requires_sudo ?? false,
+                    shell: hook.shell ?? defaults?.shell ?? "sh",
+                    shellOptions: hook.shell_options ?? defaults?.shell_options ?? ["-lc"]
                 ))
             }
             return Sync.Route(

@@ -37,6 +37,7 @@ public enum SyncerFrame {
         .decodable(Source.self, named: "Source"),
         .decodable(Destination.self, named: "Destination"),
         .decodable(Hook.self, named: "Hook"),
+        .decodable(HookDefaults.self, named: "HookDefaults"),
         .decodable(Phase.self, named: "Phase"),
         .decodable(When.self, named: "When"),
     ])
@@ -55,7 +56,26 @@ public enum SyncerFrame {
         public let aliases: [String]?
         public let deletes_extraneous: Bool?
         public let batches: [Batch]
+        /// What every hook of the route has unless it says otherwise.
+        public let hook_defaults: HookDefaults?
         public let hooks: [Hook]?
+    }
+
+    /// A route's hook settings, overridden per hook:
+    ///
+    ///     .hook_defaults = .{ .when = .changed, .shell = "bash" },
+    ///     .hooks = [
+    ///         .{ .name = "reload-web", .host = "web-host", .command = "nginx -s reload" },
+    ///     ]
+    ///
+    /// No host, command, script or name: those are what a hook is.
+    public struct HookDefaults: Sendable, Hashable, Decodable {
+        public let phase: Phase?
+        public let when: When?
+        public let cwd: String?
+        public let requires_sudo: Bool?
+        public let shell: String?
+        public let shell_options: [String]?
     }
 
     public struct Batch: Sendable, Hashable, Decodable {

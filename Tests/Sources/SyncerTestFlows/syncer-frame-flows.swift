@@ -185,6 +185,31 @@ enum SyncerFrameFlows {
             return []
         },
 
+        TestFlow("frame-hook-defaults", tags: ["frame", "hooks"]) {
+            let source = """
+            import Syncer;
+            let routes: Routes = .{ .entries = [
+                .{ .name = "nginx", .batches = [],
+                   .hook_defaults = .{ .when = .changed, .shell = "bash", .shell_options = ["-c"], .requires_sudo = true },
+                   .hooks = [
+                    .{ .name = "reload-a", .host = "a", .command = "reload" },
+                    .{ .name = "reload-b", .host = "b", .command = "reload", .when = .always, .shell = "zsh" },
+                    .{ .name = "check", .phase = .preflight, .command = "check", .requires_sudo = false },
+                ] },
+            ] };
+            """
+            let hooks = try loaded(source)[0].hooks
+            try Expect.equal(hooks.map(\.when), [.changed, .always, .changed], "when: the default, then overridden")
+            try Expect.equal(hooks.map(\.shell), ["bash", "zsh", "bash"], "shell: the default, then overridden")
+            try Expect.equal(hooks.map(\.shellOptions), [["-c"], ["-c"], ["-c"]], "options from the defaults")
+            try Expect.equal(hooks.map(\.requiresSudo), [true, true, false], "sudo: overridden to false")
+            try Expect.equal(hooks.map(\.phase), [.after, .after, .preflight], "no phase default: after")
+
+            let plain = try loaded(main)[0].hooks[0]
+            try Expect.equal(plain.shell, "zsh", "a route without defaults keeps the hook's own")
+            return []
+        },
+
         TestFlow("frame-hook-errors", tags: ["frame", "hooks", "errors"]) {
             func routes(_ hooks: String) -> String {
                 "import Syncer;\nlet routes: Routes = .{ .entries = [ .{ .name = \"r\", .batches = [], .hooks = [ \(hooks) ] } ] };"
