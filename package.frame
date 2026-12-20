@@ -1,3 +1,9 @@
 import Executable;
 
-let package: Package = .{ .deploy = .{ .products = ["syncer"] } };
+let package: Package = .{
+    .deploy = .{ .products = ["syncer"] },
+    .distribute = .{
+        .products = ["syncer"],
+        .summary = "Syncer: syncs folders between machines by named routes, over rsync",
+    },
+};
