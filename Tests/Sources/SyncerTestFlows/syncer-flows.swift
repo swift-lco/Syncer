@@ -6,15 +6,11 @@ import TestFlows
 @main
 struct SyncerTestFlowsMain {
     static func main() async {
-        await TestFlowCLI.run(
-            suite: SyncerTestSuite.self
-        )
+        await TestFlowCLI.run(SyncerTestSuite.suite)
     }
 }
 
-enum SyncerTestSuite: TestFlowRegistry {
-    static let title = "Syncer"
-
+enum SyncerTestSuite {
     static let route = Sync.Route(
         name: "deploy",
         aliases: ["ship"],
@@ -29,10 +25,12 @@ enum SyncerTestSuite: TestFlowRegistry {
         ]
     )
 
-    static let flows: [TestFlow] = engineFlows + SyncerFrameFlows.flows + PreflightTreeFlows.flows
+    static var suite: TestSuite { TestSuite("syncer", title: "Syncer", tests: flows) }
 
-    static let engineFlows: [TestFlow] = [
-        TestFlow("route-matching", tags: ["routes"]) {
+    static let flows: [Test] = engineFlows + SyncerFrameFlows.flows + PreflightTreeFlows.flows
+
+    static let engineFlows: [Test] = [
+        Test("route-matching", tags: ["routes"]) {
             try Expect.true(route.matches("deploy"), "name")
             try Expect.true(route.matches("ship"), "alias")
             try Expect.false(route.matches("dep"), "no prefix matching")
@@ -40,7 +38,7 @@ enum SyncerTestSuite: TestFlowRegistry {
             return []
         },
 
-        TestFlow("plan-remote-arguments", tags: ["plan"]) {
+        Test("plan-remote-arguments", tags: ["plan"]) {
             let plan = Sync.plan(route)
             try Expect.equal(plan.entries.count, 1, "one source × one destination")
             let arguments = plan.commands[0].arguments
@@ -58,13 +56,13 @@ enum SyncerTestSuite: TestFlowRegistry {
             return [.field("command", plan.commands[0].prettyLine)]
         },
 
-        TestFlow("plan-delete-override", tags: ["plan"]) {
+        Test("plan-delete-override", tags: ["plan"]) {
             let kept = Sync.plan(route, includeDeleteOverride: false)
             try Expect.false(kept.commands[0].arguments.contains("--delete"), "override keeps extraneous files")
             return []
         },
 
-        TestFlow("plan-local-destination", tags: ["plan"]) {
+        Test("plan-local-destination", tags: ["plan"]) {
             let local = Sync.Route(
                 name: "copy",
                 batches: [.init(sources: ["/srv/a"], destinations: [.init(directory: "/srv/b/")])]
@@ -79,7 +77,7 @@ enum SyncerTestSuite: TestFlowRegistry {
         // Current behaviour, pinned: local paths go through expandingTildeInPath,
         // which drops a trailing slash, so a "contents of" source (`dir/`) syncs
         // the directory itself. Contents sources need this changed (task 04).
-        TestFlow("local-paths-drop-trailing-slash", tags: ["plan", "known-behaviour"]) {
+        Test("local-paths-drop-trailing-slash", tags: ["plan", "known-behaviour"]) {
             let contents = Sync.Route(
                 name: "contents",
                 batches: [.init(sources: ["/srv/a/"], destinations: [.init(host: "server-a", directory: "/srv/b/")])]
@@ -91,7 +89,7 @@ enum SyncerTestSuite: TestFlowRegistry {
             return []
         },
 
-        TestFlow("sync-error-semantics", tags: ["errors"]) {
+        Test("sync-error-semantics", tags: ["errors"]) {
             let failed = SyncError.commandFailed(commandLine: "rsync -a /srv/a server-a:/srv/b/", exitCode: 23)
             try Expect.equal(SyncError.errorNamespace, "sync", "namespace")
             try Expect.equal(failed.errorCode, "command_failed", "code")
@@ -109,7 +107,7 @@ enum SyncerTestSuite: TestFlowRegistry {
         // ssh joins its arguments with spaces and the remote login shell splits
         // them again. Replaying that locally with `sh -c` must run the whole
         // line inside the hook's shell, in its cwd.
-        TestFlow("remote-hook-survives-ssh-joining", tags: ["hooks"]) {
+        Test("remote-hook-survives-ssh-joining", tags: ["hooks"]) {
             let hook = Sync.Hook.remote(
                 "server-a",
                 "pwd && echo \"it's here\"",
@@ -125,14 +123,14 @@ enum SyncerTestSuite: TestFlowRegistry {
             return []
         },
 
-        TestFlow("local-hook-quotes-cwd", tags: ["hooks"]) {
+        Test("local-hook-quotes-cwd", tags: ["hooks"]) {
             let hook = Sync.Hook.local("pwd", cwd: "/tmp", shell: "sh", shellOptions: ["-c"])
             let arguments = Sync.hookCommand(hook).arguments
             try Expect.equal(arguments, ["/usr/bin/env", "sh", "-c", "cd /tmp && pwd"], "argv straight to the shell")
             return []
         },
 
-        TestFlow("hook-context-and-script", tags: ["hooks"]) {
+        Test("hook-context-and-script", tags: ["hooks"]) {
             let context = Sync.HookContext(route: "deploy", source: "/srv/my work")
             let local = Sync.Hook.local("echo hi", cwd: "/tmp", phase: .before, shell: "sh", shellOptions: ["-c"])
             try Expect.equal(
@@ -150,7 +148,7 @@ enum SyncerTestSuite: TestFlowRegistry {
             return []
         },
 
-        TestFlow("hook-selection", tags: ["hooks"]) {
+        Test("hook-selection", tags: ["hooks"]) {
             let tests = Sync.Hook(name: "tests", target: .local(), body: .line("t"), phase: .before)
             let reload = Sync.Hook(name: "reload", target: .remote(host: "a"), body: .line("r"))
             let anonymous = Sync.Hook(target: .local(), body: .line("n"))
@@ -169,7 +167,7 @@ enum SyncerTestSuite: TestFlowRegistry {
             return []
         },
 
-        TestFlow("hook-changed", tags: ["hooks"]) {
+        Test("hook-changed", tags: ["hooks"]) {
             let remote = Sync.Hook(target: .remote(host: "moxy"), body: .line("reload"), when: .changed)
             let local = Sync.Hook(target: .local(), body: .line("notify"), when: .changed)
             let always = Sync.Hook(target: .remote(host: "box"), body: .line("reload"))
@@ -185,7 +183,7 @@ enum SyncerTestSuite: TestFlowRegistry {
             return []
         },
 
-        TestFlow("execute-hook-phases", tags: ["hooks", "execute"]) {
+        Test("execute-hook-phases", tags: ["hooks", "execute"]) {
             let dir = try scratch()
             let route = Sync.Route(
                 name: "local",
@@ -207,7 +205,7 @@ enum SyncerTestSuite: TestFlowRegistry {
             return []
         },
 
-        TestFlow("execute-before-failure-sends-nothing", tags: ["hooks", "execute"]) {
+        Test("execute-before-failure-sends-nothing", tags: ["hooks", "execute"]) {
             let dir = try scratch()
             _ = try shell("mkdir -p \(dir)/src && touch \(dir)/src/a.txt")
             let route = Sync.Route(
@@ -230,7 +228,7 @@ enum SyncerTestSuite: TestFlowRegistry {
             return []
         },
 
-        TestFlow("run-preflight-phase-first-and-once", tags: ["hooks", "execute"]) {
+        Test("run-preflight-phase-first-and-once", tags: ["hooks", "execute"]) {
             let dir = try scratch()
             _ = try shell("mkdir -p \(dir)/src && touch \(dir)/src/a.txt")
             let log = "\(dir)/log"
@@ -276,7 +274,7 @@ enum SyncerTestSuite: TestFlowRegistry {
             return []
         },
 
-        TestFlow("execute-hooks-only", tags: ["hooks", "execute"]) {
+        Test("execute-hooks-only", tags: ["hooks", "execute"]) {
             let dir = try scratch()
             _ = try shell("mkdir -p \(dir)/src && touch \(dir)/src/a.txt")
             let route = Sync.Route(

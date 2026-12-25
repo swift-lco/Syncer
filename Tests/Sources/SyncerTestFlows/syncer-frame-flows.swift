@@ -75,13 +75,13 @@ enum SyncerFrameFlows {
         } catch let error as SyncerConfigurationError {
             return error
         } catch {
-            throw TestFlowAssertionFailure(label: label, message: "expected a SyncerConfigurationError, got \(error)")
+            throw TestAssertionFailure(label: label, message: "expected a SyncerConfigurationError, got \(error)")
         }
-        throw TestFlowAssertionFailure(label: label, message: "nothing was thrown")
+        throw TestAssertionFailure(label: label, message: "nothing was thrown")
     }
 
-    static let flows: [TestFlow] = [
-        TestFlow("frame-routes", tags: ["frame"]) {
+    static let flows: [Test] = [
+        Test("frame-routes", tags: ["frame"]) {
             let routes = try loaded(main)
             try Expect.equal(routes.map(\.name), ["deploy", "conf"], "both routes, in order")
 
@@ -104,7 +104,7 @@ enum SyncerFrameFlows {
             return []
         },
 
-        TestFlow("frame-include", tags: ["frame", "include"]) {
+        Test("frame-include", tags: ["frame", "include"]) {
             let shared = """
             import Syncer;
             let routes: Routes = .{ .entries = [
@@ -129,7 +129,7 @@ enum SyncerFrameFlows {
             return []
         },
 
-        TestFlow("frame-common-excludes", tags: ["frame", "include"]) {
+        Test("frame-common-excludes", tags: ["frame", "include"]) {
             let included = """
             import Syncer;
             let routes: Routes = .{ .excludes = ["*.log"], .entries = [
@@ -149,7 +149,7 @@ enum SyncerFrameFlows {
             return []
         },
 
-        TestFlow("frame-duplicate-route", tags: ["frame", "errors"]) {
+        Test("frame-duplicate-route", tags: ["frame", "errors"]) {
             let twice = """
             import Syncer;
             let routes: Routes = .{ .entries = [
@@ -163,7 +163,7 @@ enum SyncerFrameFlows {
             return []
         },
 
-        TestFlow("frame-hook-phases", tags: ["frame", "hooks"]) {
+        Test("frame-hook-phases", tags: ["frame", "hooks"]) {
             let source = """
             import Syncer;
             let routes: Routes = .{ .entries = [
@@ -185,7 +185,7 @@ enum SyncerFrameFlows {
             return []
         },
 
-        TestFlow("frame-hook-defaults", tags: ["frame", "hooks"]) {
+        Test("frame-hook-defaults", tags: ["frame", "hooks"]) {
             let source = """
             import Syncer;
             let routes: Routes = .{ .entries = [
@@ -210,7 +210,7 @@ enum SyncerFrameFlows {
             return []
         },
 
-        TestFlow("frame-hook-errors", tags: ["frame", "hooks", "errors"]) {
+        Test("frame-hook-errors", tags: ["frame", "hooks", "errors"]) {
             func routes(_ hooks: String) -> String {
                 "import Syncer;\nlet routes: Routes = .{ .entries = [ .{ .name = \"r\", .batches = [], .hooks = [ \(hooks) ] } ] };"
             }
@@ -229,7 +229,7 @@ enum SyncerFrameFlows {
             return []
         },
 
-        TestFlow("frame-include-cycle", tags: ["frame", "errors"]) {
+        Test("frame-include-cycle", tags: ["frame", "errors"]) {
             let loop = """
             import Syncer;
             let routes: Routes = .{ .include = ["routes.frame"] };

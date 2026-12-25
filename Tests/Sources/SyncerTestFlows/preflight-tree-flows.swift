@@ -9,7 +9,7 @@ enum PreflightTreeFlows {
     ) throws -> [Sync.Preflight.Item] {
         try lines.map { line in
             guard let item = Sync.Preflight.Item(line) else {
-                throw TestFlowAssertionFailure(label: "item", message: "not an itemized line: \(line)")
+                throw TestAssertionFailure(label: "item", message: "not an itemized line: \(line)")
             }
             return item
         }
@@ -30,8 +30,8 @@ enum PreflightTreeFlows {
         ">f.st......\t5\tsite/readme.md",
     ]
 
-    static let flows: [TestFlow] = [
-        TestFlow("preflight-tree-shape", tags: ["preflight", "tree"]) {
+    static let flows: [Test] = [
+        Test("preflight-tree-shape", tags: ["preflight", "tree"]) {
             let tree = Sync.Preflight.tree(try items(sample))
             try Expect.equal(names(tree.roots), ["site"], "one root for the shared prefix")
 
@@ -54,7 +54,7 @@ enum PreflightTreeFlows {
             return []
         },
 
-        TestFlow("preflight-tree-folding", tags: ["preflight", "tree"]) {
+        Test("preflight-tree-folding", tags: ["preflight", "tree"]) {
             let tree = Sync.Preflight.tree(try items(sample))
             let folded = Sync.Preflight.folded(tree, lines: 4)
             let site = folded.roots[0]
@@ -68,7 +68,7 @@ enum PreflightTreeFlows {
             return []
         },
 
-        TestFlow("preflight-tree-symlink", tags: ["preflight", "tree"]) {
+        Test("preflight-tree-symlink", tags: ["preflight", "tree"]) {
             let tree = Sync.Preflight.tree(try items(["cL+++++++++\t0\tbin/tool -> ../lib/tool"]))
             let link = tree.roots[0].children[0].value
             try Expect.equal(link.name, "tool", "the link name, without its target")
